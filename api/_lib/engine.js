@@ -3,6 +3,7 @@
 
 import { evaluate } from '../../src/lib/signals.js';
 import { marketOf } from '../../src/lib/markets.js';
+import { applyQuality } from '../../src/lib/quality.js';
 import { serverRpc } from './telegram.js';
 
 const ETH = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Addis_Ababa' });
@@ -45,5 +46,8 @@ export async function readMarket(origin, minRewardToRisk = 3, symbol = 'XAUUSD')
   };
   // 15M candles are built from the 5M ones, so one request gives both timeframes.
   const [h4, h1, m5] = await Promise.all([load('4h'), load('1h'), load('5min')]);
-  return { signal: await applyNewsPause(evaluate({ h4, h1, m5, minRewardToRisk, market: market.symbol })), m5, market };
+  // The engine finds setups; the A+ filter keeps only the best ones.
+  const raw = evaluate({ h4, h1, m5, minRewardToRisk, market: market.symbol });
+  const graded = applyQuality(raw, { h4, h1, m5 });
+  return { signal: await applyNewsPause(graded), m5, market };
 }

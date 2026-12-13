@@ -15,6 +15,7 @@ import { sameSecret, telegram, serverRpc, alertMessage } from './_lib/telegram.j
 import { nextEvent, eventMessage } from './_lib/tracker.js';
 import { runNews } from './_lib/newsRun.js';
 import { runReports } from './_lib/reports.js';
+import { dailyLimits, startOfDay } from '../src/lib/quality.js';
 
 const send = (res, status, body) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -51,6 +52,10 @@ export default async function handler(req, res) {
   const read = await Promise.allSettled(MARKET_LIST.map((symbol) => readMarket(origin, 3, symbol)));
 
   try {
+    // Open trades are read once: the daily limits use them before step 1, step 2 follows them.
+    const openBefore = await serverRpc('alerts_open_trades', {}).catch(() => []);
+    const dayStart = startOfDay(new Date()).toISOString();
+
     // 1. New signals, one market at a time
     for (let i = 0; i < MARKET_LIST.length; i += 1) {
       const symbol = MARKET_LIST[i];
@@ -61,6 +66,11 @@ export default async function handler(req, res) {
       out.markets[symbol] = mk;
       if (signal.state !== 'buy' && signal.state !== 'sell') continue;
       const key = signalKey(signal);
+      // A+ daily limits: one running signal per market, a few a day, a pause after losses.
+      // (A signal already sent is its own running trade; skipping it changes nothing, it was sent once.)
+      const stats = await serverRpc('alerts_period_stats', { p_since: dayStart, p_symbol: symbol }).catch(() => null);
+      const limit = dailyLimits({ symbol, openTrades: openBefore || [], today: (stats || [])[0] || {} });
+      if (!limit.ok) { mk.held = limit.reason; continue; }
       const opened = signal.filledAt || new Date(new Date(signal.confirmedAt).getTime() + 15 * 60e3).toISOString();
       // Tracking is optional: the signal still goes out. Gold uses the original call.
       const track = { p_key: key, p_direction: signal.state, p_entry: signal.entry, p_stop: signal.stop, p_target: signal.target, p_opened_at: opened };
