@@ -4,6 +4,7 @@
 import { bearerToken, getEntitlement } from './_lib/access.js';
 import { originOf } from './_lib/engine.js';
 import { telegram, webhookSecret } from './_lib/telegram.js';
+import { announceHandler, readBody } from './_lib/announce.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://htycjrdyoysnudasqdop.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_SEn6hnam_lE5yzk0mZQrYg_eVrh42Fn';
@@ -16,6 +17,7 @@ const send = (res, status, body) => {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, { error: 'method_not_allowed' }); }
+  if (readBody(req).action === 'announce') return announceHandler(req, res);
   const token = bearerToken(req);
   const who = await getEntitlement(token);
   if (!who.is_admin) return send(res, 403, { error: 'admins_only' });

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import handler, { announcementText } from '../api/announce.js';
+import handler from '../api/telegram-setup.js';
+import { announcementText } from '../api/_lib/announce.js';
 
 const res = () => {
   const r = { headers: {}, statusCode: 0, body: null };
@@ -22,7 +23,7 @@ test('only administrators can send an announcement', async () => {
   globalThis.fetch = async () => ({ ok: true, json: async () => ({ signed_in: true, is_admin: false }) });
   try {
     const r = res();
-    await handler({ method: 'POST', headers: { authorization: 'Bearer x' }, body: { text: 'hi' } }, r);
+    await handler({ method: 'POST', headers: { authorization: 'Bearer x' }, body: { action: 'announce', text: 'hi' } }, r);
     assert.equal(r.statusCode, 403);
     const g = res();
     await handler({ method: 'GET', headers: {} }, g);

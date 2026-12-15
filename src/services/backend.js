@@ -339,7 +339,7 @@ export async function adminAnnounce(text) {
   const token = await getAccessToken();
   if (!token) return { ok: false, message: 'Open your account first.' };
   try {
-    const res = await fetch('/api/announce', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
+    const res = await fetch('/api/telegram-setup', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: 'announce', text }) });
     const data = await res.json();
     return res.ok ? { ok: true, data } : { ok: false, message: data.message || 'Sending failed.' };
   } catch {
