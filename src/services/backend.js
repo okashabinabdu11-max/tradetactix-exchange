@@ -334,6 +334,19 @@ export async function adminSetupTelegram() {
   }
 }
 
+/** Sends one message to every member with access who connected Telegram. Administrators only. */
+export async function adminAnnounce(text) {
+  const token = await getAccessToken();
+  if (!token) return { ok: false, message: 'Open your account first.' };
+  try {
+    const res = await fetch('/api/announce', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ text }) });
+    const data = await res.json();
+    return res.ok ? { ok: true, data } : { ok: false, message: data.message || 'Sending failed.' };
+  } catch {
+    return { ok: false, message: 'The announcement service could not be reached.' };
+  }
+}
+
 // ---------- Chart Pro (paid in birr) ----------
 const CHART_MISSING = 'Chart Pro is not set up in the database yet.';
 const chartCall = (name, args) => call(name, args).then((r) => (r.ok || !/tables have not been created/.test(r.message) ? r : { ok: false, message: CHART_MISSING }));

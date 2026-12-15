@@ -5,7 +5,7 @@ import { session } from '../state/session.js';
 import {
   adminOverview, adminListClaims, adminReviewClaim, adminListUsers, adminGrantCredits,
   adminUpdateSettings, adminSetNetwork, adminVerifyPayment, listNetworks, getPlanSettings,
-  adminSetupTelegram, adminRecentAlerts, adminListAccessRequests, adminReviewAccess, adminGrantHours, adminEndAccess, notifyAccess,
+  adminSetupTelegram, adminAnnounce, adminRecentAlerts, adminListAccessRequests, adminReviewAccess, adminGrantHours, adminEndAccess, notifyAccess,
   listChartPlans, listEtbMethods, adminSaveChartPlan, adminSetEtbMethod, adminListEtbPayments, adminReviewEtbPayment,
 } from '../services/backend.js';
 import { escapeHtml } from '../lib/format.js';
@@ -153,6 +153,11 @@ function telegramSection(settings, alerts) {
       <p class="panel-note">${bot ? `Bot: @${escapeHtml(bot)}. Pro members who connect it get one message per new BUY or SELL.` : 'Not connected. Add the bot token to the server settings, then tap Connect bot.'}</p>
       <div class="admin-actions"><button class="button button-quiet" type="button" data-telegram-setup>${bot ? 'Reconnect bot' : 'Connect bot'}</button></div>
       <p class="form-status" id="tg-status" role="status"></p>
+      <h3 class="panel-title">Announcement</h3>
+      <p class="panel-note">Sends this message from the bot to every member with access who connected Telegram. It is sent exactly as written.</p>
+      <div class="field"><textarea id="announce-text" rows="8" maxlength="3500" aria-label="Announcement" placeholder="Write a message to all members"></textarea></div>
+      <div class="admin-actions"><button class="button button-primary" type="button" data-announce>Send to all members</button></div>
+      <p class="form-status" id="announce-status" role="status"></p>
       ${alerts.length ? `<ul class="claim-list">${alerts.map((a) => `<li><span>${dateTime(a.sent_at)}</span><span>${a.state.toUpperCase()}</span><span>${a.recipients} sent</span></li>`).join('')}</ul>` : '<p class="result-empty">No alerts sent yet.</p>'}
     </section>`;
 }
@@ -364,6 +369,19 @@ export function adminPage() {
         const tab = e.target.closest('[data-tab]');
         if (tab) { state.tab = tab.dataset.tab; await loadClaims(); draw(); return; }
 
+        const announce = e.target.closest('[data-announce]');
+        if (announce) {
+          const out = root.querySelector('#announce-status');
+          const text = root.querySelector('#announce-text').value.trim();
+          if (!text) { out.textContent = 'Write the message first.'; out.className = 'form-status is-error'; return; }
+          if (!window.confirm('Send this message to every member on Telegram? This cannot be undone.')) return;
+          announce.disabled = true; out.textContent = 'Sending…'; out.className = 'form-status';
+          const r = await adminAnnounce(text);
+          announce.disabled = false;
+          if (!r.ok) { out.textContent = r.message; out.className = 'form-status is-error'; return; }
+          out.textContent = `Sent to ${r.data.sent} of ${r.data.total} members.`; out.className = 'form-status is-ok';
+          return;
+        }
         const tgSetup = e.target.closest('[data-telegram-setup]');
         if (tgSetup) {
           const out = root.querySelector('#tg-status');
