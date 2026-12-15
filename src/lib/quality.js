@@ -27,7 +27,7 @@ export const APLUS = Object.freeze({
   minStopAtr15: 0.75,
   orderBlockTimeframes: ['30M'],
   orderBlockMinPressure: 0.3,
-  maxPerDay: 3,
+  maxPerDay: 2,
   maxLossesPerDay: 2,
   dayTimeZone: 'Africa/Addis_Ababa',
 });

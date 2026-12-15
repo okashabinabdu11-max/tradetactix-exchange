@@ -76,7 +76,7 @@ test('daily limits', () => {
   // one already at breakeven does not block, but counts for the day
   const atBe = [{ ...running[0], be_sent_at: new Date(NOW - 600e3).toISOString() }];
   assert.equal(dailyLimits({ symbol: 'XAUUSD', openTrades: atBe, now }).ok, true);
-  assert.equal(dailyLimits({ symbol: 'XAUUSD', openTrades: atBe, today: { wins: 1, breakeven: 1 }, now }).ok, false);
+  assert.equal(dailyLimits({ symbol: 'XAUUSD', openTrades: atBe, today: { wins: 1 }, now }).ok, false); // 2 a day
   // two stop-losses pause the day
   assert.match(dailyLimits({ symbol: 'XAUUSD', today: { losses: APLUS.maxLossesPerDay }, now }).reason, /stop-losses/);
 });

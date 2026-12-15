@@ -136,7 +136,8 @@ test('bitcoin signals have their own key and alert text', () => {
   assert.equal(signalKey({ ...btcBuy, symbol: 'XAUUSD' }), 'buy-2026-11-21T10:00:00Z', 'gold keys unchanged');
   const text = alertMessage(btcBuy);
   assert.match(text, /BTCUSD BUY/);
-  assert.match(text, /Risk: <b>\$400<\/b> · Reward: <b>\$1,800<\/b> \(price move\)/);
+  assert.match(text, /Entry: <b>98000.00<\/b>[\s\S]*Take-profit: <b>99800.00<\/b>/);
+  assert.doesNotMatch(text, /\$|^Risk:|\blots?\b/im, 'price levels only');
   assert.match(text, /signals\?m=BTCUSD/);
   assert.equal(gateSignal(btcBuy, { shows_levels: true }).symbol, 'BTCUSD');
 });
@@ -145,7 +146,8 @@ test('bitcoin trades are followed in dollars of price', () => {
   const trade = { symbol: 'BTCUSD', direction: 'buy', entry: 98000, stop: 97600, target: 99800, opened_at: '2026-11-21T10:15:00Z', be_sent_at: null };
   const ev = nextEvent(trade, [{ t: '2026-11-21T10:30:00Z', o: 98000, h: 99900, l: 97900, c: 99850 }], Date.parse('2026-11-21T11:00:00Z'));
   assert.deepEqual([ev.event, ev.pips], ['tp', 1800]);
-  assert.match(eventMessage(trade, ev), /BTCUSD BUY[\s\S]*\+\$1,800 smashed/);
+  assert.match(eventMessage(trade, ev), /BTCUSD BUY[\s\S]*99800.00 hit[\s\S]*Target smashed/);
+  for (const e of ['be_move', 'tp', 'sl', 'be']) assert.doesNotMatch(eventMessage(trade, { ...ev, event: e }), /\$/);
   const v = tradeView({ ...trade, signal_key: 'k', status: 'open' }, 98450, Date.parse('2026-11-21T11:00:00Z'));
   assert.deepEqual([v.symbol, v.pips], ['BTCUSD', 450]);
 });

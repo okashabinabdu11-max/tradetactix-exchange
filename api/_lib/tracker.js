@@ -50,16 +50,18 @@ export function eventMessage(trade, ev) {
   const m = marketOf(trade.symbol);
   const side = trade.direction === 'buy' ? 'BUY' : 'SELL';
   const head = `${m.symbol} ${side} (entry ${p2(trade.entry)})`;
+  // Gold results are in pips; bitcoin shows price levels only, never dollar amounts.
+  const pipsOnly = m.unit !== 'usd';
   const mv = (n, signed) => moveText(m, n, signed);
   switch (ev.event) {
     case 'be_move':
-      return `🟡 <b>Put BE</b>: ${head}\n\nPrice is up ${mv(ev.pips)} (1:1). Move your stop-loss to breakeven at <b>${p2(trade.entry)}</b>, so this trade can no longer lose.`;
+      return `🟡 <b>Put BE</b>: ${head}\n\n${pipsOnly ? `Price is up ${mv(ev.pips)} (1:1)` : 'Price reached 1:1'}. Move your stop-loss to breakeven at <b>${p2(trade.entry)}</b>, so this trade can no longer lose.`;
     case 'tp':
-      return `✅ <b>TP Done</b>: ${head}\n\nTake-profit ${p2(trade.target)} hit. <b>${mv(ev.pips, true)} smashed</b> 🎯`;
+      return `✅ <b>TP Done</b>: ${head}\n\nTake-profit ${p2(trade.target)} hit. <b>${pipsOnly ? `${mv(ev.pips, true)} smashed` : 'Target smashed'}</b> 🎯`;
     case 'sl':
-      return `❌ <b>SL hit</b>: ${head}\n\nStop-loss ${p2(trade.stop)} hit: <b>${mv(ev.pips, true)}</b>. The setup failed; wait for the next one.`;
+      return `❌ <b>SL hit</b>: ${head}\n\nStop-loss ${p2(trade.stop)} hit${pipsOnly ? `: <b>${mv(ev.pips, true)}</b>` : ''}. The setup failed; wait for the next one.`;
     case 'be':
-      return `⚪ <b>Closed at breakeven</b>: ${head}\n\nPrice came back to ${p2(trade.entry)} after BE: <b>${mv(0)}</b>, no loss.`;
+      return `⚪ <b>Closed at breakeven</b>: ${head}\n\nPrice came back to ${p2(trade.entry)} after BE${pipsOnly ? `: <b>${mv(0)}</b>` : ''}, no loss.`;
     case 'expired':
       return `⏱ <b>No result after 48 hours</b>: ${head}\n\nNeither the take-profit nor the stop-loss was hit. Manage this trade yourself.`;
     default:

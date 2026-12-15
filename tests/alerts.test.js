@@ -26,7 +26,7 @@ test('alert text carries the real levels and the disclaimer', () => {
   assert.match(t, /Stop-loss: <b>3996.20<\/b>/);
   assert.match(t, /Take-profit: <b>4099.50<\/b>/);
   assert.match(t, /1:7.7/);
-  assert.match(t, /Risk: <b>118 pips<\/b> · Reward: <b>915 pips<\/b>/); assert.doesNotMatch(t, /\$/);
+  assert.doesNotMatch(t, /^Risk:|pips|\blots?\b/im); assert.doesNotMatch(t, /\$/);
   assert.match(t, /4H support 4000.50/);
   assert.match(t, /confirmed at 11:45 UTC/);
   assert.match(t, /not financial advice/);

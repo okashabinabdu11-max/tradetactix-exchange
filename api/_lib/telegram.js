@@ -46,7 +46,8 @@ export async function serverRpc(name, args) {
   return body;
 }
 
-import { marketOf, moveUnits, moveText } from '../../src/lib/markets.js';
+import { marketOf } from '../../src/lib/markets.js';
+// Signal messages show price levels only: no dollar amounts, pips or lot sizes.
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const p2 = (n) => Number(n).toFixed(2);
@@ -57,7 +58,6 @@ export function alertMessage(signal) {
   const when = (signal.filledAt || new Date(new Date(signal.confirmedAt).getTime() + 15 * 60e3).toISOString()).slice(11, 16);
   const role = buy ? 'support' : 'resistance';
   const m = marketOf(signal.symbol);
-  const move = (d) => moveText(m, moveUnits(m, Math.abs(d)));
   return [
     `${buy ? '🟢' : '🔴'} <b>${m.symbol} ${buy ? 'BUY' : 'SELL'}</b>`,
     '',
@@ -65,8 +65,6 @@ export function alertMessage(signal) {
     `Stop-loss: <b>${p2(signal.stop)}</b>`,
     `Take-profit: <b>${p2(signal.target)}</b>`,
     `Reward-to-risk: <b>1:${(Math.floor(signal.rr * 10) / 10).toFixed(1)}</b>`,
-    '',
-    `Risk: <b>${move(signal.entry - signal.stop)}</b> · Reward: <b>${move(signal.target - signal.entry)}</b>${m.unit === 'usd' ? ' (price move)' : ''}`,
     '',
     signal.setup === 'order-block'
       ? `Order block touched · 5M structure shifted ${buy ? 'up' : 'down'} · Fib pullback filled in the zone ${p2(signal.entryZone?.[0])}–${p2(signal.entryZone?.[1])} at ${when} UTC. Stop at Fib 1, target at −0.618.`
