@@ -58,8 +58,8 @@ function tradeBlock(signal) {
         <div><dt>Take-profit</dt><dd>${price(signal.target)}</dd></div>
         <div><dt>Reward-to-risk</dt><dd>${ratio(Math.floor(signal.rr * 10) / 10)}</dd></div>
       </dl>
-      <p class="signal-basis"><strong>Risk ${move(signal.entry - signal.stop)}, reward ${move(signal.target - signal.entry)}${m.unit === 'usd' ? ' of price' : ''}.</strong> ${signal.setup === 'order-block' && signal.entryZone
-        ? `Entry is in the Fib 0.5–0.618 zone ${price(signal.entryZone[0])}–${price(signal.entryZone[1])}, filled at ${time(signal.confirmedAt)}. Stop at Fib 1, the start of the 5M structure-shift move.`
+      <p class="signal-basis"><strong>Risk ${move(signal.entry - signal.stop)}, reward ${move(signal.target - signal.entry)}${m.unit === 'usd' ? ' of price' : ''}.</strong> ${signal.setup === 'structure' && signal.entryZone
+        ? `Entry is in the Fib 0.62–0.79 zone ${price(signal.entryZone[0])}–${price(signal.entryZone[1])}, filled at ${time(signal.confirmedAt)}. Stop just past Fib 1 (the pullback ${signal.direction === 'buy' ? 'low' : 'high'}), target at Fib −1.`
         : `Entry is the close of the confirming candle at ${time(signal.confirmedAt)}.`} Target: ${escapeHtml(signal.targetBasis || '')}. If price has already moved away from the entry, the signal is no longer valid.</p>
       ${m.symbol === 'XAUUSD' ? '<a class="button button-primary" href="#/risk">Size this trade</a>' : ''}`;
   }
@@ -136,7 +136,7 @@ export function verdictMarkup(signal) {
       ${waitingNow ? watchMarkup(signal) : `<p class="verdict-meaning" id="verdict-reason">${escapeHtml(translateReason(reason))}</p>`}
       ${loading ? '' : tradeBlock(signal)}`}
     </div>
-    ${waitingNow || signal?.setup === 'order-block' || showTrade ? '' : `<ol class="ladder" aria-label="Timeframe checks, from highest to lowest">
+    ${waitingNow || signal?.setup === 'structure' || showTrade ? '' : `<ol class="ladder" aria-label="Timeframe checks, from highest to lowest">
       ${TIMEFRAMES.map((tf, i) => rung(tf, loading || !signal.checks ? undefined : keys[i] ? checks[keys[i]] : undefined)).join('')}
     </ol>`}
     <p class="verdict-foot">${previews}${signal?.readAt ? `Read at ${time(signal.readAt)}. ` : ''}${t(DISCLAIMER)}</p>`;

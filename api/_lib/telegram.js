@@ -66,8 +66,8 @@ export function alertMessage(signal) {
     `Take-profit: <b>${p2(signal.target)}</b>`,
     `Reward-to-risk: <b>1:${(Math.floor(signal.rr * 10) / 10).toFixed(1)}</b>`,
     '',
-    signal.setup === 'order-block'
-      ? `Order block touched · 5M structure shifted ${buy ? 'up' : 'down'} · Fib pullback filled in the zone ${p2(signal.entryZone?.[0])}–${p2(signal.entryZone?.[1])} at ${when} UTC. Stop at Fib 1, target at −0.618.`
+    signal.setup === 'structure'
+      ? `${signal.mss?.tf || '30M'} MSS · 5M BOS · IRL taken · Fib pullback into 0.62–0.79 at ${when} UTC. SL past Fib 1, TP at Fib −1.`
       : `4H ${role} ${p2(signal.level?.price)} · 1H liquidity swept · 15M close confirmed at ${when} UTC.`,
     'If price has already moved away from the entry, this signal is no longer valid.',
     '',

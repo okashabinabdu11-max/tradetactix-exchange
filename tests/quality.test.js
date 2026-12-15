@@ -46,14 +46,6 @@ test('a stop tighter than the 15M noise is not A+', () => {
   assert.ok(g.failed.some((f) => /tight/.test(f)));
 });
 
-test('order blocks: 15M blocks and weak pressure are not A+', () => {
-  const ob = { ...buy, setup: 'order-block', orderBlock: { tf: '15M' }, pressure: 0.1 };
-  const g = gradeSignal({ signal: ob, ...up, now: NOW });
-  assert.ok(g.failed.some((f) => /order block/.test(f)));
-  assert.ok(g.failed.some((f) => /pressure/.test(f)));
-  assert.equal(gradeSignal({ signal: { ...ob, orderBlock: { tf: '30M' }, pressure: 0.5 }, ...up, now: NOW }).ok, true);
-});
-
 test('applyQuality strips the levels from a rejected signal', () => {
   const s = applyQuality(buy, down, NOW);
   assert.equal(s.state, 'no-setup');

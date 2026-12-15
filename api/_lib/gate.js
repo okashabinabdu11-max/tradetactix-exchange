@@ -18,8 +18,8 @@ const flags = (checks) => (checks ? {
 /** What the engine is looking for, without prices, for visitors who do not have Pro. */
 export function publicWatch(signal) {
   if (!signal.route || signal.state === 'offline') return null;
-  return signal.route === 'order-block'
-    ? { looking: ['An order-block setup: price touches the block, structure shifts, then a pullback into the Fib entry zone.'], seeing: [] }
+  return signal.route === 'structure'
+    ? { looking: ['A structure setup: 30M/15M MSS, 5M BOS, internal liquidity taken, then a pullback into the Fib 0.62–0.79 zone.'], seeing: [] }
     : { looking: ['A support or resistance setup: a liquidity sweep, a retest of the level and a confirming close.'], seeing: [] };
 }
 

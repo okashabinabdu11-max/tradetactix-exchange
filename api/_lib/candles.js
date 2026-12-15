@@ -4,7 +4,7 @@ export const TIMEFRAMES = Object.freeze({
   '4h': { outputsize: 150, cacheSeconds: 1800 },
   '1h': { outputsize: 120, cacheSeconds: 900 },
   '15min': { outputsize: 96, cacheSeconds: 450 },
-  // 5M candles: the order-block MSS and entry, and the 15M candles are built from them.
+  // 5M candles: the structure setup (BOS, IRL, Fib entry), and the 15M candles are built from them.
   '5min': { outputsize: 600, cacheSeconds: 300 },
 });
 

@@ -8,13 +8,12 @@
 //   Stop goes just beyond the 15M retest and the 4H level, never more than
 //   PARAMS.maxStopUsd from the entry. The target must offer at least 1:3.
 //
-// When no support or resistance is in play, an order-block setup is used:
-//   30M (or 15M) order block = the last opposite candle before a strong move.
-//   Price comes back and touches it, then a 5M market structure shift (MSS)
-//   breaks the last 5M swing against the move. A Fib is drawn on that MSS leg
-//   (1 = the leg's start, 0 = its end): entry in the 0.5-0.618 zone, stop at
-//   Fib 1, take-profit at the -0.618 extension. Candle pressure (an estimated
-//   delta, since spot gold has no exchange volume) must agree with the move.
+// When no support or resistance is in play, the structure setup is used:
+//   30M or 15M market structure shift (MSS) sets the direction, then a 5M
+//   break of structure (BOS), then a pullback that takes the internal range
+//   liquidity (IRL), then price continues past the BOS move. A Fib is drawn
+//   from the pullback extreme (1) to the new extreme (0): entry in the
+//   0.62-0.79 zone, stop just beyond Fib 1, take-profit at Fib -1.
 //
 // The same rules run on every market in markets.js (gold and bitcoin). Each
 // market sets its own largest stop and trading hours; bitcoin trades 24/7 and
@@ -39,14 +38,13 @@ export const PARAMS = Object.freeze({
   // standard account this is also the most one trade can lose. A setup whose
   // stop would be wider is not a signal.
   maxStopUsd: 9,
-  // Order-block setup
-  obDisplacementAtr: 0.8, // the move away from an order block must be this many ATRs
-  obMaxAgeBars: 64, // order blocks older than this many 15M candles (16 hours) are ignored
-  touchLookback: 24, // the order-block touch must be within this many 15M candles (6 hours)
-  fibEntry: [0.5, 0.618], // entry zone, as Fib retracements of the MSS leg
-  fibStop: 1, // the start of the MSS leg (the extreme reached in the order block)
-  fibTarget: -0.618,
-  minPressure: 0.1, // estimated delta of the MSS leg, from -1 (all selling) to 1 (all buying)
+  // Structure setup (30M/15M MSS, 5M BOS, IRL, Fib pullback)
+  htfMaxAgeBars: 64, // the MSS must be within this many 15M candles (16 hours)
+  fibEntry: [0.62, 0.705, 0.79], // entry zone, as Fib retracements: 1 = pullback extreme, 0 = new extreme
+  fibStop: 1, // the stop goes just beyond Fib 1 (stopBufferAtr15 past it)
+  fibTarget: -1,
+  // Order blocks (still drawn on the chart)
+  obDisplacementAtr: 0.8,
 });
 
 /** The engine settings for one market: its own largest stop. */
@@ -218,142 +216,183 @@ export function findOrderBlocks(candles, params = PARAMS, tf = '15M') {
   return out;
 }
 
-const fibAt = (one, zero, x) => zero + (one - zero) * x; // 1 = leg start, 0 = leg end
+const fibAt = (one, zero, x) => zero + (one - zero) * x; // 1 = swing start, 0 = swing end
+
+// ------------------------------------------------------------- structure route
+//
+//   1. 30M or 15M: a market structure shift (MSS), a close through the last
+//      swing against the old direction. It sets the direction.
+//   2. 5M: a break of structure (BOS) in that direction, after the MSS.
+//   3. 5M: the pullback takes the internal range liquidity (IRL), the last
+//      5M swing inside the BOS move.
+//   4. Price turns and closes beyond the BOS move's high (low for a sell).
+//      Fib: the pullback low (high) = 1, the new high (low) = 0.
+//   5. Entry when price pulls back into 0.62-0.79. Stop just beyond Fib 1,
+//      take-profit at Fib -1.
 
 /**
- * One order-block setup in one direction. The touch, the market structure
- * shift and the Fib pullback are read on `cl`, the lower-timeframe candles
- * (5M; 15M when no 5M candles are given), `clMs` long each.
- * Returns how far it got: 1 found, 2 touched, 3 MSS, 4 in the entry zone.
+ * The latest market structure shift on `candles`: a close through the last
+ * confirmed swing, in the opposite direction to the break before it.
  */
-function obSetup(ob, cl, clMs, now, minRR, params) {
-  const long = ob.dir === 'buy';
+export function findMss(candles, span = PARAMS.pivotSpan) {
+  const highs = pivots(candles.map((c) => c.h), span).filter((p) => p.kind === 'high');
+  const lows = pivots(candles.map((c) => c.l), span).filter((p) => p.kind === 'low');
+  let lastDir = null;
+  let mss = null;
+  const used = new Set();
+  for (let i = 0; i < candles.length; i += 1) {
+    const sh = highs.filter((p) => p.i + span < i).pop();
+    const sl = lows.filter((p) => p.i + span < i).pop();
+    let dir = null;
+    let swing = null;
+    if (sh && candles[i].c > sh.v && !used.has(`h${sh.i}`)) { dir = 'buy'; swing = sh; used.add(`h${sh.i}`); }
+    else if (sl && candles[i].c < sl.v && !used.has(`l${sl.i}`)) { dir = 'sell'; swing = sl; used.add(`l${sl.i}`); }
+    if (!dir) continue;
+    if (dir !== lastDir) {
+      // The origin of the shift: the extreme against it between the broken swing and the break.
+      let o = swing.i;
+      for (let k = swing.i; k <= i; k += 1) if (dir === 'buy' ? candles[k].l < candles[o].l : candles[k].h > candles[o].h) o = k;
+      mss = { dir, i, t: candles[i].t, level: swing.v, originT: candles[o].t };
+    }
+    lastDir = dir;
+  }
+  return mss;
+}
+
+/**
+ * One structure setup on the lower-timeframe candles `cl` (`clMs` long each),
+ * after a higher-timeframe MSS. Returns how far it got:
+ * 1 MSS, 2 BOS, 3 IRL taken, 4 continued (waiting for the pullback), 5 entry.
+ */
+export function structureSetup(mss, cl, clMs, atr15, minRR, params) {
+  const long = mss.dir === 'buy';
   const s = long ? 1 : -1;
   const ms = (c) => new Date(c.t).getTime();
-  const bars = (n15) => Math.max(1, Math.round((n15 * 900e3) / clMs)); // params count 15M candles
-  const formedEnd = new Date(ob.formedAt).getTime() + (ob.tf === '30M' ? 1800e3 : 900e3);
-  const res = { ob, dir: ob.dir, stage: 1 };
-  const startIdx = cl.findIndex((c) => ms(c) >= formedEnd);
-  if (startIdx === -1) return res;
-  const inZone = (c) => (long ? c.l <= ob.top : c.h >= ob.bottom);
-  const broke = (c) => (long ? c.c < ob.bottom : c.c > ob.top);
-  let touch = -1;
-  for (let i = startIdx; i < cl.length; i += 1) {
-    if (broke(cl[i])) return { ...res, spent: true };
-    if (inZone(cl[i])) { touch = i; break; }
-  }
-  if (touch === -1) return res;
-  if (touch < cl.length - bars(params.touchLookback)) return { ...res, stale: true };
-  res.stage = 2; res.touchAt = cl[touch].t;
+  const res = { mss, dir: mss.dir, stage: 1 };
+  const start = cl.findIndex((c) => ms(c) >= new Date(mss.t).getTime() + mss.ms);
+  if (start === -1) return res;
+  const hi = (c) => (long ? c.h : c.l); // the side that moves with the trade
+  const lo = (c) => (long ? c.l : c.h); // the side that pulls back
+  const past = (a, b) => (a - b) * s > 0; // a is beyond b in the trade direction
+  const swingsWith = pivots(cl.map(hi), params.pivotSpan).filter((p) => p.kind === (long ? 'high' : 'low'));
+  const swingsBack = pivots(cl.map(lo), params.pivotSpan).filter((p) => p.kind === (long ? 'low' : 'high'));
 
-  // The swing the MSS must break: the last swing against the move, before the touch.
-  const swings = pivots(cl.map((c) => (long ? c.h : c.l)), params.pivotSpan).filter((p) => p.kind === (long ? 'high' : 'low') && p.i < touch);
-  const swing = swings[swings.length - 1];
-  if (!swing) return { ...res, note: 'no swing' };
-  res.swing = swing.v;
-  let mss = -1;
-  for (let i = touch; i < cl.length; i += 1) {
-    if (broke(cl[i])) return { ...res, spent: true };
-    if (long ? cl[i].c > swing.v : cl[i].c < swing.v) { mss = i; break; }
+  // 2. BOS: a 5M close beyond the last confirmed 5M swing, after the MSS.
+  let bos = -1;
+  let bosSwing = null;
+  for (let i = start; i < cl.length; i += 1) {
+    const sw = swingsWith.filter((p) => p.i + params.pivotSpan < i).pop();
+    if (sw && past(cl[i].c, sw.v)) { bos = i; bosSwing = sw; break; }
   }
-  if (mss === -1) return res;
-  res.stage = 3; res.mssAt = cl[mss].t;
+  if (bos === -1) return res;
+  // The origin of the move: the extreme against the trade from the MSS origin up to the BOS.
+  const fromT = new Date(mss.originT || mss.t).getTime();
+  let originIdx = -1;
+  for (let i = 0; i <= bos; i += 1) {
+    if (ms(cl[i]) + clMs <= fromT) continue;
+    if (originIdx === -1 || past(lo(cl[originIdx]), lo(cl[i]))) originIdx = i;
+  }
+  const origin = lo(cl[originIdx]);
+  Object.assign(res, { stage: 2, bosAt: cl[bos].t, bosLevel: bosSwing.v, origin });
 
-  // Fib on the MSS leg: 1 = the extreme reached in the order block, 0 = the end of the move.
-  let one = cl[touch][long ? 'l' : 'h'];
-  let oneIdx = touch;
-  for (let i = touch; i <= mss; i += 1) if ((cl[i][long ? 'l' : 'h'] - one) * s < 0) { one = cl[i][long ? 'l' : 'h']; oneIdx = i; }
-  let zero = one;
-  for (let i = oneIdx; i <= mss; i += 1) zero = long ? Math.max(zero, cl[i].h) : Math.min(zero, cl[i].l);
-  res.pressure = pressure(cl.slice(oneIdx, mss + 1));
-  const [z1, z2] = params.fibEntry;
-  const rrAt = (x) => {
-    const e = fibAt(one, zero, x);
-    return ((fibAt(one, zero, params.fibTarget) - e) * s) / ((e - fibAt(one, zero, params.fibStop)) * s);
-  };
-  // The entry is the shallowest level of the zone that still gives at least minRR
-  // (with the stop at Fib 1 that is 0.618: 0.5 only gives about 1:2.2).
-  let frozen = false; // once price reaches the zone the Fib is fixed
-  for (let k = mss + 1; k < cl.length; k += 1) {
+  // 3. IRL: the latest confirmed 5M swing inside the move, taken by a pullback.
+  let legEnd = hi(cl[bos]);
+  let taken = -1;
+  let irl = null;
+  for (let i = bos + 1; i < cl.length; i += 1) {
+    if (past(origin, cl[i].c)) return { ...res, spent: true }; // closed back through the origin
+    const inner = swingsBack.filter((p) => p.i > originIdx && p.i + params.pivotSpan < i).pop();
+    if (inner) irl = inner.v;
+    if (irl !== null && past(irl, lo(cl[i]))) { taken = i; break; }
+    if (past(hi(cl[i]), legEnd)) legEnd = hi(cl[i]);
+  }
+  res.irl = irl;
+  if (taken === -1) return res;
+  Object.assign(res, { stage: 3, irlAt: cl[taken].t, legEnd });
+
+  // 4. Price turns and closes beyond the BOS move. Fib 1 = the pullback extreme.
+  let one = lo(cl[taken]);
+  let cont = -1;
+  for (let i = taken; i < cl.length; i += 1) {
+    if (past(origin, cl[i].c)) return { ...res, spent: true };
+    if (past(one, lo(cl[i]))) one = lo(cl[i]);
+    if (i > taken && past(cl[i].c, legEnd)) { cont = i; break; }
+  }
+  if (cont === -1) return { ...res, one };
+  let zero = hi(cl[cont]);
+  res.stage = 4;
+
+  // 5. Entry: the pullback into 0.62-0.79. Stop just beyond Fib 1, target Fib -1.
+  const buffer = atr15 * params.stopBufferAtr15;
+  const levelsFor = () => ({
+    stop: fibAt(one, zero, params.fibStop) - s * buffer,
+    target: fibAt(one, zero, params.fibTarget),
+    zone: [fibAt(one, zero, params.fibEntry[0]), fibAt(one, zero, params.fibEntry[params.fibEntry.length - 1])],
+  });
+  for (let k = cont + 1; k < cl.length; k += 1) {
     const c = cl[k];
-    const shallow = fibAt(one, zero, z1);
-    const deep = fibAt(one, zero, z2);
-    const stop = fibAt(one, zero, params.fibStop);
-    const reaches = (p) => (long ? c.l <= p : c.h >= p);
-    if (reaches(shallow)) {
-      frozen = true;
+    const { stop, target, zone } = levelsFor();
+    const reaches = (p) => !past(lo(c), p); // the pullback side touched p
+    if (reaches(zone[0])) {
       if (reaches(stop)) return { ...res, one, zero, failed: true };
-      const level = [z1, z2].find((x) => rrAt(x) >= minRR - 1e-9 && reaches(fibAt(one, zero, x)));
-      if (level === undefined) { res.partial = true; continue; } // keep waiting for the deeper level
+      const rrAt = (x) => ((target - fibAt(one, zero, x)) * s) / ((fibAt(one, zero, x) - stop) * s);
+      const level = params.fibEntry.find((x) => rrAt(x) >= minRR - 1e-9 && reaches(fibAt(one, zero, x)));
+      if (level === undefined) continue; // deeper levels give more reward; wait for one that meets the minimum
       const entry = fibAt(one, zero, level);
-      const target = fibAt(one, zero, params.fibTarget);
       const risk = (entry - stop) * s;
-      const rr = ((target - entry) * s) / risk;
-      const after = cl.slice(k + 1);
-      Object.assign(res, { stage: 4, one, zero, entry, stop, target, risk, rr, zone: [shallow, deep], confirmedAt: c.t, filledAt: new Date(ms(c) + clMs).toISOString() });
-      if (after.some((x) => (long ? x.l <= stop : x.h >= stop))) return { ...res, failed: true };
-      if (k < cl.length - bars(params.freshBars)) return { ...res, expired: true };
+      Object.assign(res, { stage: 5, one, zero, entry, entryLevel: level, stop, target, risk, rr: ((target - entry) * s) / risk, zone, confirmedAt: c.t, filledAt: new Date(ms(c) + clMs).toISOString() });
+      if (cl.slice(k + 1).some((x) => !past(lo(x), stop))) return { ...res, failed: true };
+      if (k < cl.length - Math.max(1, Math.round((params.freshBars * 900e3) / clMs))) return { ...res, expired: true };
       return res;
     }
-    if (frozen) {
-      // After touching the zone, a new extreme beyond Fib 0 means the entry was missed.
-      if (long ? c.h > zero : c.l < zero) return { ...res, one, zero, failed: true };
-      continue;
-    }
-    zero = long ? Math.max(zero, c.h) : Math.min(zero, c.l);
+    if (past(hi(c), zero)) zero = hi(c); // the move is still extending: Fib 0 follows it
   }
-  const need = [z1, z2].find((x) => rrAt(x) >= minRR - 1e-9);
-  Object.assign(res, {
-    one, zero, zone: [fibAt(one, zero, z1), fibAt(one, zero, z2)], stop: fibAt(one, zero, params.fibStop), target: fibAt(one, zero, params.fibTarget),
-    entryLevel: need ?? null, entryAt: need === undefined ? null : fibAt(one, zero, need),
-  });
-  if (need === undefined) return { ...res, failed: true }; // no level in the zone gives the minimum
-  return res;
+  return { ...res, one, zero, ...levelsFor() };
 }
 
 const P = (n) => Number(n).toFixed(2);
 
 /**
- * The order-block route: the most advanced setup, from 30M blocks first, then 15M.
- * Blocks are found on 15M/30M; the touch, MSS and entry are read on 5M (`c5`).
+ * The structure route: the most advanced setup from the latest 30M MSS and the
+ * latest 15M MSS. BOS, IRL and the Fib entry are read on 5M (`c5`).
  */
-export function evaluateOrderBlocks({ c15, c5 = null, now, minRR, params = PARAMS }) {
+export function evaluateStructure({ c15, c5 = null, minRR, atr15, params = PARAMS }) {
   const lower = c5 && c5.length ? c5 : c15;
   const lowerMs = c5 && c5.length ? INTERVAL_MS['5min'] : INTERVAL_MS['15min'];
   const price = lower[lower.length - 1].c;
-  const recent = c15.slice(-params.obMaxAgeBars);
-  const blocks = [
-    ...findOrderBlocks(aggregate30(recent), params, '30M'),
-    ...findOrderBlocks(recent, params, '15M'),
-  ];
-  const setups = blocks.map((ob) => obSetup(ob, lower, lowerMs, now, minRR, params)).filter((x) => !x.spent && !x.stale && !x.failed);
-  const rank = (x) => x.stage * 10 + (x.ob.tf === '30M' ? 1 : 0) + (x.expired ? -5 : 0);
-  // Among untouched blocks prefer the closest to price.
-  const dist = (x) => Math.min(Math.abs(price - x.ob.top), Math.abs(price - x.ob.bottom));
-  setups.sort((a, b) => rank(b) - rank(a) || dist(a) - dist(b));
+  const recent = c15.slice(-params.htfMaxAgeBars);
+  const shifts = [
+    { tf: '30M', ms: 1800e3, m: findMss(aggregate30(recent), params.pivotSpan) },
+    { tf: '15M', ms: 900e3, m: findMss(recent, params.pivotSpan) },
+  ].filter((x) => x.m).map((x) => ({ ...x.m, tf: x.tf, ms: x.ms }));
+  const setups = shifts.map((m) => structureSetup(m, lower, lowerMs, atr15, minRR, params)).filter((x) => !x.spent && !x.failed);
+  const rank = (x) => x.stage * 10 + (x.mss.tf === '30M' ? 1 : 0) + (x.expired ? -15 : 0);
+  setups.sort((a, b) => rank(b) - rank(a));
   const best = setups[0];
   if (!best) {
-    return { found: false, looking: ['A fresh order block: the last opposite candle before a strong move.'], seeing: [`Price ${P(price)}. No unused order block in the last 16 hours.`] };
+    return { found: false, looking: ['A market structure shift (MSS) on the higher timeframe.'], seeing: [`Price ${P(price)}. No fresh structure shift in the last 16 hours.`] };
   }
   const long = best.dir === 'buy';
-  const side = long ? 'bullish' : 'bearish';
-  const zoneTxt = `${P(Math.min(best.ob.top, best.ob.bottom))}–${P(Math.max(best.ob.top, best.ob.bottom))}`;
+  const up = long ? 'up' : 'down';
   const out = { found: true, setup: best };
   if (best.stage === 1) {
-    out.looking = [`Price to come back to the ${side} order block at ${zoneTxt}.`, `Then a market structure shift ${long ? 'up' : 'down'} before any entry.`];
-    out.seeing = [`Price ${P(price)}, ${P(dist(best))} away from the block.`];
+    out.looking = [`A break of structure (BOS) ${up} on the lower timeframe.`, 'Then a pullback that takes the internal liquidity.'];
+    out.seeing = [`Structure shifted ${up} at ${P(best.mss.level)}. Price now ${P(price)}.`];
   } else if (best.stage === 2) {
-    out.looking = [`A market structure shift: a close ${long ? 'above' : 'below'} ${P(best.swing ?? price)}.`, 'Then a pullback into the Fib entry zone.'];
-    out.seeing = [`Price touched the ${side} order block at ${zoneTxt}.`, `Price now ${P(price)}.`];
+    out.looking = [`A pullback that takes the internal liquidity at ${P(best.irl)}.`, `Then price ${long ? 'back above' : 'back below'} the move's ${long ? 'high' : 'low'}.`];
+    out.seeing = [`Structure shifted ${up}, then a break of structure through ${P(best.bosLevel)}.`, `Price now ${P(price)}.`];
   } else if (best.stage === 3) {
-    out.looking = [`A pullback to ${P(best.entryAt)} (Fib ${best.entryLevel}) in the entry zone ${P(best.zone[0])}–${P(best.zone[1])}, for at least 1:${minRR}.`, `Stop ${P(best.stop)} (Fib 1), target ${P(best.target)} (−0.618).`];
-    out.seeing = [`Order block touched and structure shifted ${long ? 'up' : 'down'}.${best.partial ? ' Price reached Fib 0.5 but not the entry level yet.' : ''}`, `Price now ${P(price)}. Candle pressure ${best.pressure >= 0 ? 'buying' : 'selling'} ${Math.round(Math.abs(best.pressure) * 100)}%.`];
+    out.looking = [`Price to close ${long ? 'above' : 'below'} ${P(best.legEnd)} and continue ${up}.`, 'Then a pullback to the Fib 0.62–0.79 zone.'];
+    out.seeing = [`Structure shift and break of structure done, and the internal liquidity at ${P(best.irl)} was taken.`, `Price now ${P(price)}.`];
+  } else if (best.stage === 4) {
+    out.looking = [`A pullback into the Fib 0.62–0.79 zone ${P(best.zone[0])}–${P(best.zone[1])}.`, `Stop ${P(best.stop)} (past Fib 1), target ${P(best.target)} (Fib −1).`];
+    out.seeing = [`Structure shift, break of structure and liquidity taken, and price continued ${up}.`, `Price now ${P(price)}.`];
   } else if (best.expired) {
-    out.looking = ['A new order-block setup.'];
+    out.looking = ['A new structure setup.'];
     out.seeing = [`A ${long ? 'buy' : 'sell'} entry filled at ${P(best.entry)} earlier; that entry has passed.`];
   } else {
     out.looking = [];
-    out.seeing = [`Price pulled back into the entry zone ${P(best.zone[0])}–${P(best.zone[1])}.`];
+    out.seeing = [`Price pulled back into the Fib zone ${P(best.zone[0])}–${P(best.zone[1])}.`];
   }
   return out;
 }
@@ -468,30 +507,28 @@ function evaluateMarket({ h4, h1, m15, m5 = null, now = Date.now(), minRewardToR
   const zone = atr4 * params.zoneAtr;
   const distance = nearest ? Math.abs(nearest.price - price) : Infinity;
   if (!nearest || distance > zone) {
-    // No support or resistance in play: use the order-block route.
+    // No support or resistance in play: use the structure route (MSS, BOS, IRL, Fib).
     const levelNote = nearest ? `Nearest ${nearest.price > price ? 'resistance' : 'support'} ${nearest.price.toFixed(2)} is ${distance.toFixed(2)} away.` : 'No support or resistance level with two turns.';
-    const ob = evaluateOrderBlocks({ c15, c5, now, minRR, params });
+    const st = evaluateStructure({ c15, c5, minRR, atr15, params });
     const srChecks = {
       h4: { ok: false, text: nearest ? `Nearest level ${nearest.price.toFixed(2)}, ${distance.toFixed(2)} away` : 'No level with two turns' },
       h1: liquidity.high || liquidity.low ? { ok: null, text: `High ${liquidity.high ? liquidity.high.price.toFixed(2) : 'n/a'}, low ${liquidity.low ? liquidity.low.price.toFixed(2) : 'n/a'}` } : null,
       m15: null,
     };
-    const watch = { looking: ob.looking || [], seeing: [...(ob.seeing || []), levelNote] };
-    const common = { ...base, level: nearest || null, checks: srChecks, watch, route: 'order-block' };
-    if (!ob.found) return { ...common, state: 'no-setup', reason: `${levelNote} No order-block setup either.` };
-    const x = ob.setup;
+    const watch = { looking: st.looking || [], seeing: [...(st.seeing || []), levelNote] };
+    const common = { ...base, level: nearest || null, checks: srChecks, watch, route: 'structure' };
+    if (!st.found) return { ...common, state: 'no-setup', reason: `${levelNote} No structure setup either.` };
+    const x = st.setup;
     const long = x.dir === 'buy';
-    if (x.stage === 4 && !x.expired) {
-      const agrees = long ? x.pressure >= params.minPressure : x.pressure <= -params.minPressure;
-      if (!agrees) return { ...common, state: 'no-setup', direction: x.dir, reason: 'An order-block entry formed, but candle pressure did not agree with the move, so it was skipped.' };
-      if (x.risk > params.maxStopUsd + 1e-9) return { ...common, state: 'no-setup', direction: x.dir, reason: 'An order-block entry formed, but its stop-loss would be too wide, so it was skipped.' };
-      if (!(x.rr >= minRR - 1e-9)) return { ...common, state: 'no-setup', direction: x.dir, reason: `An order-block entry formed, but it only offers 1:${x.rr.toFixed(1)}.` };
+    if (x.stage === 5 && !x.expired) {
+      if (x.risk > params.maxStopUsd + 1e-9) return { ...common, state: 'no-setup', direction: x.dir, reason: 'A structure entry formed, but its stop-loss would be too wide, so it was skipped.' };
+      if (!(x.rr >= minRR - 1e-9)) return { ...common, state: 'no-setup', direction: x.dir, reason: `A structure entry formed, but it only offers 1:${x.rr.toFixed(1)}.` };
       return {
-        ...common, state: x.dir, direction: x.dir, setup: 'order-block',
+        ...common, state: x.dir, direction: x.dir, setup: 'structure',
         entry: x.entry, stop: x.stop, target: x.target, rr: x.rr, confirmedAt: x.confirmedAt, filledAt: x.filledAt,
-        targetBasis: 'the −0.618 Fib extension of the structure-shift move',
-        entryZone: x.zone, fib: { one: x.one, zero: x.zero }, pressure: x.pressure, orderBlock: { top: x.ob.top, bottom: x.ob.bottom, tf: x.ob.tf },
-        reason: `Order block touched, structure shifted ${long ? 'up' : 'down'}, and price pulled back into the Fib entry zone.`,
+        targetBasis: 'Fib −1 of the move after the liquidity was taken',
+        entryZone: x.zone, entryLevel: x.entryLevel, fib: { one: x.one, zero: x.zero }, mss: { tf: x.mss.tf, at: x.mss.t, level: x.mss.level },
+        reason: `${x.mss.tf} MSS ${long ? 'up' : 'down'}, 5M BOS, internal liquidity taken, and price pulled back into the Fib 0.62–0.79 zone.`,
       };
     }
     return { ...common, state: x.stage >= 2 && !x.expired ? 'waiting' : 'no-setup', direction: x.dir, reason: [...watch.seeing.slice(0, 1), ...watch.looking.slice(0, 1).map((l) => `Looking for ${l.charAt(0).toLowerCase()}${l.slice(1)}`)].join(' ') };

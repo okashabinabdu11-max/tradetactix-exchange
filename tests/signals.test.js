@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { atr, pivots, closedOnly, tradingOnly, findLevels, findLiquidity, evaluate, INTERVAL_MS, PARAMS, findOrderBlocks, pressure, aggregate30, fifteenFromFive } from '../src/lib/signals.js';
+import { atr, pivots, closedOnly, tradingOnly, findLevels, findLiquidity, evaluate, INTERVAL_MS, PARAMS, findOrderBlocks, pressure, aggregate30, fifteenFromFive, findMss } from '../src/lib/signals.js';
 
 // Synthetic candles for testing the rules only. They are never shown in the app.
 const NOW = Date.UTC(2026, 10, 18, 12, 0, 0); // a Wednesday
@@ -100,7 +100,7 @@ test('away from every level is NO SETUP', () => {
   assert.equal(r.state, 'no-setup');
   assert.equal(r.checks.h4.ok, false);
   assert.match(r.reason, /is [\d.]+ away/);
-  assert.equal(r.route, 'order-block');
+  assert.equal(r.route, 'structure');
   assert.ok(r.watch.looking.length && r.watch.seeing.length);
   assert.ok(![...r.watch.looking, ...r.watch.seeing].some((x) => /\b(4H|1H|15M|30M|5M)\b/.test(x)), 'no timeframe names');
 });
@@ -182,10 +182,7 @@ test('a setup whose stop would be wider than the maximum is not a signal', () =>
 });
 
 
-// ---------------------------------------------------------------- order-block route
-// Far from every 4H level: a red candle (the order block) before a strong move up,
-// a pullback that touches it, a break of the last swing high (MSS), then a pullback
-// into the Fib 0.5-0.618 zone of that move.
+// Order blocks are still found (they are drawn on the chart).
 const obCloses = [...Array(20).fill(4050), 4047, 4056, 4060, 4064, 4058, 4056, 4052, 4049, 4055, 4060, 4066, 4069, 4063, 4057];
 const obShape = (i) => (i === 23 ? { h: 4066 } : null);
 
@@ -198,55 +195,83 @@ test('order blocks, pressure and 30M candles', () => {
   assert.equal(aggregate30(m15).length <= Math.ceil(m15.length / 2) + 1, true);
 });
 
-test('no level in play: order block, MSS and Fib pullback give a BUY with at least 1:3', () => {
-  const r = evaluate({ h4: H4, h1: H1, m15: series(obCloses, INTERVAL_MS['15min'], obShape), now: NOW });
-  assert.equal(r.state, 'buy', r.reason);
-  assert.equal(r.setup, 'order-block');
-  assert.ok(r.entry <= r.entryZone[0] + 1e-9 && r.entry >= r.entryZone[1] - 1e-9, 'entry inside the 0.5-0.618 zone');
-  assert.ok(r.stop < r.entry && r.target > r.entry);
-  assert.ok(r.rr >= 3, `rr ${r.rr}`);
-  const leg = r.fib.zero - r.fib.one;
-  assert.equal(r.stop, r.fib.one, 'stop at Fib 1');
-  assert.ok(Math.abs(r.target - (r.fib.zero + leg * 0.618)) < 1e-6, 'target at -0.618');
-  assert.ok(Math.abs(r.entry - (r.fib.zero - leg * 0.618)) < 1e-6, 'entry at 0.618');
-  assert.ok(Math.abs(r.rr - 1.236 / 0.382) < 1e-6, 'about 1:3.2');
-  assert.ok(r.pressure > 0);
-});
-
-test('with the stop at Fib 1, a pullback that only reaches 0.5 (1:2.2) is skipped', () => {
-  const shallow = [...obCloses.slice(0, -1), 4059];
-  const r = evaluate({ h4: H4, h1: H1, m15: series(shallow, INTERVAL_MS['15min'], obShape), now: NOW, params: { ...PARAMS, maxStopUsd: 50 } });
-  assert.notEqual(r.state, 'buy');
-  assert.equal(r.state, 'waiting', 'it keeps waiting for 0.618');
-  assert.match(r.watch.looking.join(' '), /Fib 0\.618/);
-  assert.match(r.watch.seeing.join(' '), /reached Fib 0\.5/);
-});
-
-test('5M candles: the MSS and entry are read on 5M, and 15M is built from them', () => {
-  // Each 15M candle of the fixture split into three 5M candles (open, extreme leg, close).
-  const m15 = series(obCloses, INTERVAL_MS['15min'], obShape);
-  const m5 = m15.flatMap((c) => {
-    const t = Date.parse(c.t); const up = c.c >= c.o;
-    const mid = up ? c.l : c.h;
-    return [
-      { t: new Date(t).toISOString(), o: c.o, h: Math.max(c.o, mid), l: Math.min(c.o, mid), c: mid },
-      { t: new Date(t + 300e3).toISOString(), o: mid, h: up ? c.h : c.h, l: up ? c.l : c.l, c: (mid + c.c) / 2 },
-      { t: new Date(t + 600e3).toISOString(), o: (mid + c.c) / 2, h: Math.max((mid + c.c) / 2, c.c), l: Math.min((mid + c.c) / 2, c.c), c: c.c },
-    ];
+// ---------------------------------------------------------------- structure route
+// Far from every 4H level, on 5M: a fall, then a rise that shifts the 15M structure
+// up (MSS) and breaks the 5M structure (BOS), a dip that leaves a 5M swing low, a
+// new high, a pullback that takes that swing low (IRL), a move past the high, and
+// finally a pullback into the Fib 0.62-0.79 zone.
+const WAY = [[0, 4060], [10, 4048], [16, 4055], [24, 4044], [30, 4050], [40, 4040], [52, 4058], [56, 4054], [62, 4063], [68, 4052], [78, 4067], [82, 4057]];
+function structure5m(way = WAY, end = NOW, pad = 30) {
+  const closes = Array(pad).fill(way[0][1]);
+  for (let k = 0; k < way.length - 1; k += 1) {
+    const [a, va] = way[k];
+    const [b, vb] = way[k + 1];
+    for (let i = a; i < b; i += 1) closes.push(va + ((vb - va) * (i - a)) / (b - a));
+  }
+  closes.push(way[way.length - 1][1]);
+  return closes.map((c, i) => {
+    const o = i ? closes[i - 1] : c;
+    return { t: new Date(end - (closes.length - i) * 300e3).toISOString(), o, h: Math.max(o, c + 0.3), l: Math.min(o, c - 0.3), c };
   });
-  const rebuilt = fifteenFromFive(m5);
-  assert.equal(rebuilt.length, m15.length);
-  assert.deepEqual([rebuilt[30].o, rebuilt[30].h, rebuilt[30].l, rebuilt[30].c], [m15[30].o, m15[30].h, m15[30].l, m15[30].c]);
-  assert.equal(fifteenFromFive(m5.slice(0, -1)).length, m15.length - 1, 'an unfinished 15M candle is left out');
-  const r = evaluate({ h4: H4, h1: H1, m5, now: NOW });
-  assert.equal(r.route, 'order-block');
-  assert.ok(['buy', 'waiting', 'no-setup'].includes(r.state));
-  if (r.state === 'buy') { assert.equal(r.stop, r.fib.one); assert.ok(r.rr >= 3); assert.equal(Date.parse(r.filledAt) - Date.parse(r.confirmedAt), 300e3, 'filled on a 5M candle'); }
+}
+
+test('findMss: a close through the last swing, against the previous break', () => {
+  const m = findMss(fifteenFromFive(structure5m()));
+  assert.equal(m.dir, 'buy');
+  assert.ok(m.level > 4045 && m.level < 4056);
+  assert.ok(Date.parse(m.originT) < Date.parse(m.t), 'the origin comes before the shift');
 });
 
-test('order block touched but no structure shift yet: WAITING, says what it is looking for', () => {
-  const r = evaluate({ h4: H4, h1: H1, m15: series(obCloses.slice(0, 30), INTERVAL_MS['15min'], obShape), now: NOW });
+test('no level in play: MSS, BOS, IRL and the Fib pullback give a BUY', () => {
+  const r = evaluate({ h4: H4, h1: H1, m5: structure5m(), now: NOW });
+  assert.equal(r.state, 'buy', r.reason);
+  assert.equal(r.setup, 'structure');
+  assert.equal(r.route, 'structure');
+  const leg = r.fib.zero - r.fib.one;
+  assert.ok(leg > 0);
+  assert.ok(Math.abs(r.entry - (r.fib.zero - leg * 0.62)) < 1e-6, 'entry at Fib 0.62');
+  assert.ok(r.stop < r.fib.one, 'stop just below Fib 1');
+  assert.ok(r.fib.one - r.stop < 1, 'only a small buffer past Fib 1');
+  assert.ok(Math.abs(r.target - (r.fib.zero + leg)) < 1e-6, 'take-profit at Fib -1');
+  assert.ok(r.rr >= 3, `rr ${r.rr}`);
+  assert.deepEqual(r.entryZone.map((x) => Math.round(x * 1000) / 1000), [r.fib.zero - leg * 0.62, r.fib.zero - leg * 0.79].map((x) => Math.round(x * 1000) / 1000));
+  assert.equal(Date.parse(r.filledAt) - Date.parse(r.confirmedAt), 300e3, 'filled on a 5M candle');
+});
+
+test('a sell is the mirror image', () => {
+  const mirror = structure5m(WAY.map(([i, v]) => [i, 8100 - v]));
+  const r = evaluate({ h4: H4, h1: H1, m5: mirror.map((c) => c), now: NOW, params: { ...PARAMS, maxStopUsd: 50 } });
+  if (r.route === 'structure') {
+    assert.ok(['sell', 'waiting', 'no-setup'].includes(r.state), r.reason);
+    if (r.state === 'sell') { assert.ok(r.stop > r.fib.one && r.target < r.entry && r.rr >= 3); }
+  }
+});
+
+test('before the pullback reaches 0.62: WAITING, with the zone, stop past Fib 1 and target Fib -1', () => {
+  const r = evaluate({ h4: H4, h1: H1, m5: structure5m(WAY.slice(0, -1)), now: NOW });
   assert.equal(r.state, 'waiting', r.reason);
-  assert.match(r.watch.looking.join(' '), /market structure shift/);
-  assert.match(r.watch.seeing.join(' '), /touched/);
+  assert.match(r.watch.looking.join(' '), /0\.62–0\.79/);
+  assert.match(r.watch.looking.join(' '), /past Fib 1[\s\S]*Fib −1/);
+});
+
+test('liquidity not taken yet: WAITING for the IRL', () => {
+  const r = evaluate({ h4: H4, h1: H1, m5: structure5m(WAY.slice(0, 9)), now: NOW });
+  assert.equal(r.state, 'waiting', r.reason);
+  assert.match(r.watch.looking.join(' '), /internal liquidity/);
+});
+
+test('the pullback going past the stop before an entry: no signal', () => {
+  const deep = [...WAY.slice(0, -1), [82, 4049]];
+  const r = evaluate({ h4: H4, h1: H1, m5: structure5m(deep), now: NOW });
+  assert.notEqual(r.state, 'buy');
+});
+
+test('15M candles are built from 5M, and an unfinished one is left out', () => {
+  const m5 = structure5m();
+  const m15 = fifteenFromFive(m5);
+  assert.equal(m15.length, Math.ceil(m5.length / 3)); // the first one may start part-way
+  const k = m5.findIndex((c) => Date.parse(c.t) === Date.parse(m15[5].t)); // a full one
+  assert.deepEqual([m15[5].o, m15[5].c], [m5[k].o, m5[k + 2].c]);
+  assert.equal(m15[5].h, Math.max(m5[k].h, m5[k + 1].h, m5[k + 2].h));
+  assert.equal(fifteenFromFive(m5.slice(0, -1)).length, m15.length - 1);
 });

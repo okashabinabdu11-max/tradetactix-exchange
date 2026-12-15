@@ -7,7 +7,6 @@
 //   2. Session: only during the London or New York session, Monday to Friday.
 //   3. Stop room: the stop must be at least `minStopAtr15` 15M ATRs from the
 //      entry, so normal noise does not take it out.
-//   4. Order-block setups: only 30M blocks, with clear candle pressure.
 //
 // Daily limits (dailyLimits), used by the Telegram alerts only:
 //   - one running signal per market (one already at breakeven does not count),
@@ -25,8 +24,6 @@ export const APLUS = Object.freeze({
   emaSlow: 50,
   sessions: ['london', 'newyork'],
   minStopAtr15: 0.75,
-  orderBlockTimeframes: ['30M'],
-  orderBlockMinPressure: 0.3,
   maxPerDay: 2,
   maxLossesPerDay: 2,
   dayTimeZone: 'Africa/Addis_Ababa',
@@ -85,12 +82,6 @@ export function gradeSignal({ signal, h4, h1, m5, now = Date.now(), rules = APLU
   const a15 = atr(c15);
   if (a15 > 0 && risk < a15 * rules.minStopAtr15) failed.push(`stop-loss too tight (${risk.toFixed(2)}, needs ${(a15 * rules.minStopAtr15).toFixed(2)})`);
 
-  if (signal.setup === 'order-block') {
-    const tf = signal.orderBlock?.tf;
-    if (!rules.orderBlockTimeframes.includes(tf)) failed.push(`order block on ${tf || '?'}, only ${rules.orderBlockTimeframes.join('/')} counts`);
-    const p = Number(signal.pressure) || 0;
-    if ((long ? p : -p) < rules.orderBlockMinPressure) failed.push(`candle pressure too weak (${Math.round(Math.abs(p) * 100)}%)`);
-  }
   return { ok: failed.length === 0, failed };
 }
 

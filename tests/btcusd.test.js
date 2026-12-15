@@ -28,12 +28,24 @@ const wave = [4050, 4030, 4010, 4000, 4020, 4050, 4080, 4100, 4085, 4060, 4030, 
 const h4Closes = [...Array(12).fill(0).map((_, i) => 4060 - i), ...wave, 4018, 4008];
 const h1Closes = [...Array(14).fill(4020), 4014, 4009, 4007, 4012, 4018, 4024, 4029, 4024, 4018, 4014, 4012, 4011, 4010, 4010];
 const h1Shape = (i) => (i === 16 ? { l: 4005 } : i === 20 ? { h: 4031 } : null);
-const obCloses = [...Array(20).fill(4050), 4047, 4056, 4060, 4064, 4058, 4056, 4052, 4049, 4055, 4060, 4066, 4069, 4063, 4057];
-const obShape = (i) => (i === 23 ? { h: 4066 } : null);
+// The structure setup (MSS, BOS, IRL, Fib pullback) on 5M, as in the gold tests.
+const WAY = [[0, 4060], [10, 4048], [16, 4055], [24, 4044], [30, 4050], [40, 4040], [52, 4058], [56, 4054], [62, 4063], [68, 4052], [78, 4067], [82, 4057]];
+function m5At(end, k) {
+  const closes = Array(30).fill(WAY[0][1]);
+  for (let j = 0; j < WAY.length - 1; j += 1) {
+    const [a, va] = WAY[j]; const [b, vb] = WAY[j + 1];
+    for (let i = a; i < b; i += 1) closes.push(va + ((vb - va) * (i - a)) / (b - a));
+  }
+  closes.push(WAY[WAY.length - 1][1]);
+  return closes.map((c, i) => {
+    const o = i ? closes[i - 1] : c;
+    return { t: new Date(end - (closes.length - i) * 300e3).toISOString(), o: o * k, h: Math.max(o, c + 0.3) * k, l: Math.min(o, c - 0.3) * k, c: c * k, v: 12 };
+  });
+}
 const btcAt = (end, k = 25) => ({
   h4: cont(h4Closes, INTERVAL_MS['4h'], end, k),
   h1: cont(h1Closes, INTERVAL_MS['1h'], end, k, h1Shape),
-  m15: cont(obCloses, INTERVAL_MS['15min'], end, k, obShape),
+  m5: m5At(end, k),
 });
 
 test('markets: gold and bitcoin, with their own units and largest stop', () => {
@@ -47,11 +59,12 @@ test('markets: gold and bitcoin, with their own units and largest stop', () => {
   assert.equal(paramsFor('BTCUSD').maxStopUsd, Infinity);
 });
 
-test('bitcoin trades at the weekend: the order-block route gives a BUY', () => {
+test('bitcoin trades at the weekend: the structure route reads it', () => {
   const r = evaluate({ ...btcAt(SAT), now: SAT, market: 'BTCUSD' });
   assert.equal(r.symbol, 'BTCUSD');
   assert.equal(r.state, 'buy', r.reason);
-  assert.equal(r.setup, 'order-block');
+  assert.equal(r.state, 'buy', r.reason);
+  assert.equal(r.setup, 'structure');
   assert.ok(r.rr >= 3 && r.entry > 90000, `rr ${r.rr}, entry ${r.entry}`);
 });
 
@@ -129,7 +142,7 @@ test('candles handler serves bitcoin without the Twelve Data key', async () => {
   assert.equal(bad.code, 400);
 });
 
-const btcBuy = { symbol: 'BTCUSD', state: 'buy', direction: 'buy', entry: 98000, stop: 97600, target: 99800, rr: 4.5, confirmedAt: '2026-11-21T10:00:00Z', setup: 'order-block', entryZone: [98100, 97950] };
+const btcBuy = { symbol: 'BTCUSD', state: 'buy', direction: 'buy', entry: 98000, stop: 97600, target: 99800, rr: 4.5, confirmedAt: '2026-11-21T10:00:00Z', setup: 'structure', mss: { tf: '30M' }, entryZone: [98100, 97950] };
 
 test('bitcoin signals have their own key and alert text', () => {
   assert.equal(signalKey(btcBuy), 'BTCUSD-buy-2026-11-21T10:00:00Z');
