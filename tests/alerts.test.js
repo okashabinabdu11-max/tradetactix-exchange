@@ -27,10 +27,10 @@ test('alert text carries the real levels and the disclaimer', () => {
   assert.match(t, /Take-profit: <b>4099.50<\/b>/);
   assert.match(t, /1:7.7/);
   assert.doesNotMatch(t, /^Risk:|pips|\blots?\b/im); assert.doesNotMatch(t, /\$/);
-  assert.match(t, /4H support 4000.50/);
-  assert.match(t, /confirmed at 11:45 UTC/);
+  assert.match(t, /Use proper risk management/);
+  assert.doesNotMatch(t, /\b(4H|1H|15M|30M|5M|MSS|BOS|IRL|Fib|support|resistance|liquidity)\b/, 'no reason for the signal');
   assert.match(t, /not financial advice/);
-  assert.match(alertMessage({ ...BUY, state: 'sell' }), /XAUUSD SELL[\s\S]*4H resistance/);
+  assert.match(alertMessage({ ...BUY, state: 'sell' }), /XAUUSD SELL[\s\S]*Use proper risk management/);
 });
 
 test('secrets compare safely', () => {

@@ -49,7 +49,6 @@ function watchMarkup(signal) {
 function tradeBlock(signal) {
   const isTrade = signal.state === 'buy' || signal.state === 'sell';
   const m = marketOf(signal.symbol);
-  const move = (d) => moveText(m, moveUnits(m, Math.abs(d)));
   if (isTrade && signal.entry != null) {
     return `
       <dl class="signal-levels">
@@ -58,9 +57,7 @@ function tradeBlock(signal) {
         <div><dt>Take-profit</dt><dd>${price(signal.target)}</dd></div>
         <div><dt>Reward-to-risk</dt><dd>${ratio(Math.floor(signal.rr * 10) / 10)}</dd></div>
       </dl>
-      <p class="signal-basis"><strong>Risk ${move(signal.entry - signal.stop)}, reward ${move(signal.target - signal.entry)}${m.unit === 'usd' ? ' of price' : ''}.</strong> ${signal.setup === 'structure' && signal.entryZone
-        ? `Entry is in the Fib 0.62–0.79 zone ${price(signal.entryZone[0])}–${price(signal.entryZone[1])}, filled at ${time(signal.confirmedAt)}. Stop just past Fib 1 (the pullback ${signal.direction === 'buy' ? 'low' : 'high'}), target at Fib −1.`
-        : `Entry is the close of the confirming candle at ${time(signal.confirmedAt)}.`} Target: ${escapeHtml(signal.targetBasis || '')}. If price has already moved away from the entry, the signal is no longer valid.</p>
+      <p class="signal-basis"><strong>Use proper risk management.</strong> If price has already moved away from the entry, the signal is no longer valid.</p>
       ${m.symbol === 'XAUUSD' ? '<a class="button button-primary" href="#/risk">Size this trade</a>' : ''}`;
   }
   if (isTrade) {

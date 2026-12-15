@@ -55,8 +55,6 @@ const p2 = (n) => Number(n).toFixed(2);
 /** The alert text. Only real engine output goes in; nothing is filled in. */
 export function alertMessage(signal) {
   const buy = signal.state === 'buy';
-  const when = (signal.filledAt || new Date(new Date(signal.confirmedAt).getTime() + 15 * 60e3).toISOString()).slice(11, 16);
-  const role = buy ? 'support' : 'resistance';
   const m = marketOf(signal.symbol);
   return [
     `${buy ? '🟢' : '🔴'} <b>${m.symbol} ${buy ? 'BUY' : 'SELL'}</b>`,
@@ -66,9 +64,7 @@ export function alertMessage(signal) {
     `Take-profit: <b>${p2(signal.target)}</b>`,
     `Reward-to-risk: <b>1:${(Math.floor(signal.rr * 10) / 10).toFixed(1)}</b>`,
     '',
-    signal.setup === 'structure'
-      ? `${signal.mss?.tf || '30M'} MSS · 5M BOS · IRL taken · Fib pullback into 0.62–0.79 at ${when} UTC. SL past Fib 1, TP at Fib −1.`
-      : `4H ${role} ${p2(signal.level?.price)} · 1H liquidity swept · 15M close confirmed at ${when} UTC.`,
+    '⚠️ <b>Use proper risk management.</b>',
     'If price has already moved away from the entry, this signal is no longer valid.',
     '',
     `<i>A rules-based reading of the plan, not financial advice. Check the chart before acting. No order is placed.</i>`,
