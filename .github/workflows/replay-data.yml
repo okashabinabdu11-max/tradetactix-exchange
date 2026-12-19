@@ -1,0 +1,18 @@
+name: replay-data
+on:
+  push:
+    branches: [replay-data]
+    paths: ['replay/fetch.mjs', '.github/workflows/replay-data.yml']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node replay/fetch.mjs
+      - run: |
+          git config user.name replay-bot && git config user.email replay-bot@users.noreply.github.com
+          git add replay/data && git commit -m "Replay candle data" && git push
